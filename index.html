@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DJI BATTERY CRACK - SID EDITION v25.FINAL</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: #000; color: #fff; display: flex; flex-direction: column; align-items: center; padding: 10px; margin: 0; }
+        h1 { color: #8fce00; font-size: 22px; margin: 10px 0; text-transform: uppercase; letter-spacing: 2px; text-shadow: 0 0 10px #8fce00; }
+        .main-wrapper { display: flex; gap: 15px; width: 98%; max-width: 1150px; background: #1a1a1a; padding: 15px; border: 1px solid #444; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+        .control-panel { width: 380px; display: flex; flex-direction: column; gap: 12px; }
+        .group-box { border: 1px solid #777; padding: 15px 10px 10px 10px; position: relative; flex: 1; margin-top: 10px; background: #222; }
+        .group-box::before { content: attr(data-title); position: absolute; top: -10px; left: 10px; background: #222; padding: 0 5px; font-size: 11px; color: #8fce00; font-weight: bold; }
+        .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+        button { background: #e1e1e1; color: #000; border: 1px solid #666; padding: 8px; cursor: pointer; font-size: 11px; font-weight: bold; transition: 0.2s; text-transform: uppercase; }
+        button:hover { background: #8fce00; color: #000; box-shadow: 0 0 10px #8fce00; }
+        .btn-connect { background: #4a90e2; color: white; border: none; }
+        .btn-disconnect { background: #555; color: white; border: none; }
+        .terminal-container { flex-grow: 1; display: flex; flex-direction: column; }
+        .terminal { background: #000; border: 1px solid #555; height: 580px; padding: 10px; font-family: 'Courier New', monospace; font-size: 13px; color: #00ff00; overflow-y: auto; box-shadow: inset 0 0 15px #000; line-height: 1.4; white-space: pre-wrap; }
+        .status-text { font-size: 13px; font-weight: bold; padding: 5px; background: #333; border-radius: 4px; display: block; margin-bottom: 5px; }
+        .active-text { color: #00ff00; } .expired-text { color: #ff0000; }
+        input[type="number"] { width: 92%; padding: 5px; background: #000; border: 1px solid #8fce00; color: #8fce00; font-weight: bold; text-align: center; margin-bottom: 5px; }
+    </style>
+</head>
+<body>
+
+    <h1>DJI BATTERY SERVICE TOOL: SID EDITION</h1>
+
+    <div class="main-wrapper">
+        <div class="control-panel">
+            <div class="status-text">
+                DATABASE: <span id="status-display">CHECKING...</span> | 
+                USB: <span id="usb-status" style="color:orange">OFFLINE</span>
+            </div>
+            
+            <div class="btn-grid">
+                <button class="btn-connect" onclick="connectSerial()">Connect USB</button>
+                <button class="btn-disconnect" onclick="disconnectSerial()">Disconnect</button>
+            </div>
+
+            <div class="group-box" data-title="BMS Operations">
+                <div class="btn-grid">
+                    <button onclick="sendCmd('1')">Battery info</button>
+                    <button onclick="sendCmd('2')">Unseal/FAS</button>
+                    <button onclick="sendCmd('3')">Clear PF/PF2</button>
+                    <button onclick="sendCmd('0')">Safe Seal</button>
+                </div>
+            </div>
+
+            <div class="group-box" data-title="Capacity Modding">
+                <div class="btn-grid">
+                    <button onclick="sendCmd('6')">AUTO-SERVICE</button>
+                    <button onclick="sendCmd('8')">R-LINE CHEM</button>
+                    <button onclick="sendCmd('9')">FACTORY CHEM</button>
+                    <button onclick="sendCmd('4')">Cycle Reset</button>
+                </div>
+                <div style="margin-top: 10px; text-align: center;">
+                    <input type="number" id="manual-mah" placeholder="Enter mAh value">
+                    <button style="width: 48%;" onclick="sendManualCap('5')">Prof v23 Fix</button>
+                    <button style="width: 48%;" onclick="sendManualCap('L')">Legacy v15</button>
+                </div>
+            </div>
+
+            <div class="group-box" data-title="Tool Activation">
+                <div class="btn-grid">
+                    <button style="background: #4CAF50; color: white;" onclick="updateDb('active')">ACTIVATE</button>
+                    <button style="background: #f44336; color: white;" onclick="updateDb('expired')">EXPIRE</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="terminal-container">
+            <div class="terminal" id="terminal-log">
+                [SYSTEM] Sid Edition Initialized.<br>
+                [READY] Connect Arduino to USB (115200 Baud)...
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 1. Firebase Configuration (Keep your existing one)
+        const firebaseConfig = {
+            apiKey: "AIzaSyCQmkhNRkn0La54p3EiPtsgriZ0EqwYEes",
+            authDomain: "dji-battery-lab.firebaseapp.com",
+            databaseURL: "https://dji-battery-lab-default-rtdb.firebaseio.com/",
+            projectId: "dji-battery-lab",
+            storageBucket: "dji-battery-lab.firebasestorage.app",
+            messagingSenderId: "999643993740",
+            appId: "1:999643993740:web:0bfe08a9f27eda2d634da9"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+
+        let port;
+        let writer;
+        let reader;
+        let isToolActive = false;
+        let keepReading = true;
+
+        // Firebase Sync
+        db.ref('tools/TOOL_001').on('value', (snap) => {
+            const data = snap.val();
+            if(!data) return;
+            const display = document.getElementById('status-display');
+            isToolActive = data.status === 'active';
+            display.innerText = data.status.toUpperCase();
+            display.className = isToolActive ? 'active-text' : 'expired-text';
+        });
+
+        // USB Connection
+        async function connectSerial() {
+            try {
+                port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 115200 }); 
+                writer = port.writable.getWriter();
+                
+                document.getElementById('usb-status').innerText = "ONLINE";
+                document.getElementById('usb-status').style.color = "#00ff00";
+                log("[USB] Connected at 115200 baud.");
+                
+                keepReading = true;
+                readSerial();
+            } catch (e) { log("[ERR] Connection failed: " + e); }
+        }
+
+        async function disconnectSerial() {
+            keepReading = false;
+            if (reader) await reader.cancel();
+            if (writer) writer.releaseLock();
+            if (port) await port.close();
+            document.getElementById('usb-status').innerText = "OFFLINE";
+            document.getElementById('usb-status').style.color = "orange";
+            log("[USB] Disconnected.");
+        }
+
+        // Send Command to Arduino
+        async function sendCmd(cmd) {
+            if (!isToolActive) return alert("ACCESS DENIED: Tool is not activated.");
+            if (!writer) return alert("USB OFFLINE: Connect Arduino first.");
+            
+            const encoder = new TextEncoder();
+            await writer.write(encoder.encode(cmd + "\n"));
+            log(`[TX] Command Sent: ${cmd}`);
+        }
+
+        // Manual mAh Injection for Option 5 and L
+        async function sendManualCap(mode) {
+            const val = document.getElementById('manual-mah').value;
+            if (!val || val < 500) return alert("Invalid mAh. Minimum is 500.");
+            
+            await sendCmd(mode); // Send '5' or 'L'
+            setTimeout(async () => {
+                const encoder = new TextEncoder();
+                await writer.write(encoder.encode(val + "\n"));
+                log(`[TX] mAh Input: ${val}`);
+            }, 1000);
+        }
+
+        // Listen for Incoming Data (Serial Monitor)
+        async function readSerial() {
+            while (port.readable && keepReading) {
+                reader = port.readable.getReader();
+                try {
+                    while (true) {
+                        const { value, done } = await reader.read();
+                        if (done) break;
+                        const text = new TextDecoder().decode(value);
+                        log_raw(text);
+                    }
+                } catch (e) { log("[ERR] Read loop ended."); break; }
+                finally { reader.releaseLock(); }
+            }
+        }
+
+        function updateDb(status) {
+            db.ref('tools/TOOL_001').update({ status: status });
+        }
+
+        function log(msg) {
+            const term = document.getElementById('terminal-log');
+            term.innerHTML += `<br><span style="color:white">[${new Date().toLocaleTimeString()}]</span> ${msg}`;
+            term.scrollTop = term.scrollHeight;
+        }
+
+        function log_raw(text) {
+            const term = document.getElementById('terminal-log');
+            term.innerHTML += text.replace(/\n/g, "<br>");
+            term.scrollTop = term.scrollHeight;
+        }
+    </script>
+</body>
+</html>
